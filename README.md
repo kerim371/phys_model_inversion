@@ -10,6 +10,27 @@ This repository accompanies the paper:
 
 [Physical modeling data in SEG-Y format is available here](https://disk.yandex.ru/d/c8xOUurJTBPtlA)
 
+## Data license
+
+The physical modeling data in SEG-Y format are licensed under the
+**Creative Commons Attribution 4.0 International License (CC BY 4.0)**.
+
+License: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+You may use, share, and adapt the data for any purpose, including
+commercial use, provided that you give appropriate credit, link to the license, and indicate if changes were made.
+
+### How to attribute the data
+
+When using the data, please include the following attribution (TASL:
+Title, Author, Source, License)[reference:2]:
+
+> Khemraev, K., Popov, D., Polovkov, V., & Rakhimov, E. (2026).
+> *Physical modeling data for "Application of 3D physical modeling to
+> assess the potential of full waveform inversion in fractured zones
+> and thin layers"* [Data set]. https://disk.yandex.ru/d/c8xOUurJTBPtlA.
+> Licensed under CC BY 4.0.
+
 ## Scripts and reproducibility
 
 The work was performed several years ago. The scripts used for:
@@ -34,7 +55,7 @@ To reproduce the results, it is necessary to:
 4. Run FWI for the specified frequencies using the filtered data.
 5. Run RTM and LSRTM in the same way, using the corresponding filtered data and prepared inputs.
 
-> NOTE: Make sure that Julia SegyIO package is able to read the segy (check the format, the endian and the coordinate and elevation scaler). Don't forget that with a free surface enabled you cannot place sources or receivers on the surface but rather set them several meters below the water.
+> **Note:** Make sure that Julia SegyIO package is able to read the SEG-Y file (check the format, the endian, and the coordinate and elevation scaler). Don't forget that with a free surface enabled you cannot place sources or receivers on the surface, but rather set them several meters below the water.
 
 The exact frequency ranges, filtering parameters, velocity-model settings, source-wavelet parameters, and inversion/migration parameters are defined in the scripts and/or in the paper. Because the scripts are legacy, some paths and cluster-specific settings may need to be adapted before running.
 
