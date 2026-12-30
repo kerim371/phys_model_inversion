@@ -1,4 +1,7 @@
-dir_logs = "/home/kerim/shared/logs"
+# /home/kerim/share/app/.julia/conda/3/x86_64/lib/libpython3.12.so.1.0
+# /home/kerim/share/app/.julia/conda/3/x86_64/bin/python
+
+dir_logs = "/home/kerim/share/logs"
 mkpath(dir_logs)
 cd(dir_logs)
 
@@ -6,18 +9,24 @@ using Distributed, ClusterManagers
 
 include("$(@__DIR__)/../utils.jl")
 
-# addprocs(["kerim@10.128.0.28",
-#           "kerim@10.128.0.32",
-#           "kerim@10.128.0.13",
-#           "kerim@10.128.0.17",
-#           "kerim@10.128.0.20"], 
-#           env=["DEVITO_LANGUAGE"=>"openmp", "OMP_NUM_THREADS"=>"8", "DEVITO_LOGGING"=>"INFO"])
+addprocs([
+            "kerim@10.239.10.32",
+            "kerim@10.239.10.30",
+            "kerim@10.239.10.107",
+            "kerim@10.239.10.113"
+          ], 
+          env=[
+            "JULIA_DEPOT_PATH"=>"/home/kerim/share/app/.julia",
+            # "PYTHON"=>"/home/kerim/share/app/python/python-3.9/bin/python",
+            "DEVITO_LANGUAGE"=>"openmp", 
+            "OMP_NUM_THREADS"=>"12", 
+            "DEVITO_LOGGING"=>"INFO"
+            ])
 
-addprocs(["kerim@10.128.0.32",
-          "kerim@10.128.0.13",
-          "kerim@10.128.0.17",
-          "kerim@10.128.0.20"], 
-          env=["DEVITO_LANGUAGE"=>"openmp", "OMP_NUM_THREADS"=>"8", "DEVITO_LOGGING"=>"INFO"])
+# using Statistics, Random, LinearAlgebra, Interpolations, DelimitedFiles, Distributed
+# using JUDI, SlimOptim, NLopt, HDF5, SegyIO, Plots, ImageFiltering
+# using SetIntersectionProjection
+# using JUDI.FFTW, Zygote, Flux
 
 @everywhere using Statistics, Random, LinearAlgebra, Interpolations, DelimitedFiles, Distributed
 @everywhere using JUDI, SlimOptim, NLopt, HDF5, SegyIO, Plots, ImageFiltering
@@ -32,7 +41,8 @@ prestk_dir = "$(@__DIR__)/../data/trim_segy/"
 prestk_file = "shot"
 dir_out = "$(@__DIR__)/../data/fwi_lbfgs_$(modeling_type)/$(frq)Hz/"
 
-model_file = "$(@__DIR__)/../data/model_5hz.h5"
+model_file = "$(@__DIR__)/../data/init_model.h5"
+# model_file = "$(@__DIR__)/../data/model_5hz.h5"
 model_file_out = "model"
 
 # use original wavelet file 
@@ -56,7 +66,8 @@ global rhowater = 1.02
 global rhoair = rhowater    # 0.001
 
 # JUDI options
-buffer_size = 500f0    # limit model (meters) even if 0 buffer makes reflections from borders that does't hurt much the FWI result
+# buffer_size = 500f0    # limit model (meters) even if 0 buffer makes reflections from borders that does't hurt much the FWI result
+buffer_size = 1000f0
 
 # prepare folder for output data
 mkpath(dir_out)
@@ -81,7 +92,7 @@ m0 = Float32.(read(fid, "m"))
 
 
 
-m0 = permutedims(m0, [3, 2, 1])
+# m0 = permutedims(m0, [3, 2, 1])
 
 
 
@@ -92,8 +103,8 @@ d = Tuple(Float32(i) for i in d)
 o = Tuple(Float32(i) for i in o)
 
 # # ============ MAKE STARTING MODEL DENSER ============
-# dense_factor = 1.5625                # make model n-times denser to achieve better stability
-# # dense_factor = 2f0
+# # dense_factor = 1.5625                # make model n-times denser to achieve better stability
+# dense_factor = 2f0
 
 # i_dense = 1f0:1f0/Float32(dense_factor):size(m0)[1]
 # j_dense = 1f0:1f0/Float32(dense_factor):size(m0)[2]
@@ -104,7 +115,7 @@ o = Tuple(Float32(i) for i in o)
 # n = size(m0)
 # d = Tuple(Float32(i/dense_factor) for i in d)
 
-# ============ MAKE STARTING MODEL DENSER ============
+# # ============ MAKE STARTING MODEL DENSER ============
 nb = 20
 if modeling_type == "slowness"
     model0 = Model(n, d, o, m0, nb=nb)
@@ -117,8 +128,8 @@ end
 @info "size(rho0): $(size(rho0))"
 
 # ============ SMOOTH STARTING MODEL ============
-# model0.m.data = imfilter(Float32, model0.m.data, Kernel.gaussian((10,10,10)))
-model0.m.data = imfilter(Float32, model0.m.data, Kernel.gaussian((3,3,3)))
+model0.m.data = imfilter(Float32, model0.m.data, Kernel.gaussian((10,10,10)))
+# model0.m.data = imfilter(Float32, model0.m.data, Kernel.gaussian((3,3,3)))
 # ============ SMOOTH STARTING MODEL ============
 
 @info "modeling_type: $modeling_type"
@@ -147,11 +158,20 @@ end
 # Set up wavelet and source vector
 src_geometry = Geometry(container; key = "source", segy_depth_key = segy_depth_key_src)
 
+# sampling frequency
+fs = 1000f0/src_geometry.dt[1]
+# Nyquist frequency
+f_nyq = fs/2f0
+
+responsetype = Lowpass(frq*1000f0; fs=fs)
+designmethod = Butterworth(8)
+
 # setup wavelet
 wavelet_raw = readdlm(wavelet_file, skipstart=wavelet_skip_start)
 itp = LinearInterpolation(0:wavelet_dt:wavelet_dt*(length(wavelet_raw)-1), wavelet_raw[:,1], extrapolation_bc=0f0)
 wavelet = Matrix{Float32}(undef,src_geometry.nt[1],1)
-wavelet[:,1] = itp(0:src_geometry.dt[1]:src_geometry.t[1])
+# wavelet[:,1] = itp(0:src_geometry.dt[1]:src_geometry.t[1])
+wavelet[:,1] = filt(digitalfilter(responsetype, designmethod), itp(0:src_geometry.dt[1]:src_geometry.t[1]))
 if inverse_phase
     wavelet[:,1] = wavelet[:,1] * (-1f0)
 end
@@ -191,21 +211,26 @@ global jopt = JUDI.Options(
     limit_m = true,
     buffer_size = buffer_size,
     optimal_checkpointing=false,
-    # subsampling_factor=2,
+    # subsampling_factor=6,
+    # frequencies=[[0.005] for i in range(1,d_obs.nsrc)],
+    # frequencies=[collect(range(0.002, frq, 5)) for i in range(1,d_obs.nsrc)],
     free_surface=true,  # free_surface is ON to model multiples as well
     space_order=16)     # increase space order for > 12 Hz source wavelet
 
+
 # optimization parameters
-niterations = 10
+niterations = 20
 shot_from = 1
-# shot_to = length(d_obs)
+shot_to = d_obs.nsrc
+# shot_to = 1
 # shot_step = 1000   # we may want to calculate only each Nth shot to economy time
-shot_to = 4
 shot_step = 1
 count = 0
 fhistory = Vector{Float32}(undef, 0)
 mute_reflections = false
 mute_turning = false
+
+@info "shot_to: $shot_to"
 
 @everywhere function H(x)
     n = size(x, 1)
@@ -269,8 +294,9 @@ J = judiJacobian(F(model0), Mr_freq*q)
         gradient = J'[indsrc] * r
         fval = .5*norm(r)^2
     else
-        fval, gradient = fwi_objective(model0, Mr_freq[indsrc]*q[indsrc], Ml_freq[indsrc]*d_obs[indsrc], options=jopt, misfit=myloss)
+        # fval, gradient = fwi_objective(model0, Mr_freq[indsrc]*q[indsrc], Ml_freq[indsrc]*d_obs[indsrc], options=jopt, misfit=myloss)
         # fval, gradient = fwi_objective(model0, Mr_freq[indsrc]*q[indsrc], Ml_freq[indsrc]*d_obs[indsrc], options=jopt)
+        fval, gradient = fwi_objective(model0, q[indsrc], d_obs[indsrc], options=jopt)
     end
     gradient = reshape(gradient, size(model0))
     # normalize gradient with depth

@@ -1,4 +1,4 @@
-using HDF5, Plots, DSP, DSP.Windows, Interpolations
+using HDF5, Plots, FFTW, DSP, DSP.Windows, Interpolations
 
 function save_data(x,y,z,data; pltfile,title,colormap,clim=nothing,h5file,h5openflag,h5varname)
     @info "save_data: $h5file"
@@ -15,35 +15,41 @@ function save_data(x,y,z,data; pltfile,title,colormap,clim=nothing,h5file,h5open
     xz_slice = round(Int32, (y_coord-o[2])/d[2])
     yz_slice = round(Int32, (x_coord-o[1])/d[1])
 
-    plt = Plots.heatmap(x, y, transpose(data[:,:,xy_slice]), c=colormap, 
-        xlims=(x[1],x[end]), 
-        ylims=(y[1],y[end]), yflip=true,
-        title=title * " $(xy_slice) slice",
-        clim=clim,
-        xlabel="Lateral position X [km]",
-        ylabel="Lateral position Y [km]",
-        dpi=600)
-    Plots.savefig(plt, pltfile * "_xy.png")
+    if ~allequal(data[:,:,xy_slice])
+        plt = Plots.heatmap(x, y, transpose(data[:,:,xy_slice]), c=colormap, 
+            xlims=(x[1],x[end]), 
+            ylims=(y[1],y[end]), yflip=true,
+            title=title * " $(xy_slice) slice",
+            clim=clim,
+            xlabel="Lateral position X [km]",
+            ylabel="Lateral position Y [km]",
+            dpi=600)
+        Plots.savefig(plt, pltfile * "_xy.png")
+    end
 
-    plt = Plots.heatmap(x, z, transpose(data[:,xz_slice,:]), c=colormap, 
-        xlims=(x[1],x[end]), 
-        ylims=(z[1],z[end]), yflip=true,
-        title=title * " $(xz_slice) slice",
-        clim=clim,
-        xlabel="Lateral position X [km]",
-        ylabel="Depth [km]",
-        dpi=600)
-    Plots.savefig(plt, pltfile * "_xz.png")
+    if ~allequal(data[:,xz_slice,:])
+        plt = Plots.heatmap(x, z, transpose(data[:,xz_slice,:]), c=colormap, 
+            xlims=(x[1],x[end]), 
+            ylims=(z[1],z[end]), yflip=true,
+            title=title * " $(xz_slice) slice",
+            clim=clim,
+            xlabel="Lateral position X [km]",
+            ylabel="Depth [km]",
+            dpi=600)
+        Plots.savefig(plt, pltfile * "_xz.png")
+    end
 
-    plt = Plots.heatmap(y, z, transpose(data[yz_slice,:,:]), c=colormap, 
-        xlims=(y[1],y[end]), 
-        ylims=(z[1],z[end]), yflip=true,
-        title=title * " $(yz_slice) slice",
-        clim=clim,
-        xlabel="Lateral position Y [km]",
-        ylabel="Depth [km]",
-        dpi=600)
-    Plots.savefig(plt, pltfile * "_yz.png")
+    if ~allequal(data[yz_slice,:,:])
+        plt = Plots.heatmap(y, z, transpose(data[yz_slice,:,:]), c=colormap, 
+            xlims=(y[1],y[end]), 
+            ylims=(z[1],z[end]), yflip=true,
+            title=title * " $(yz_slice) slice",
+            clim=clim,
+            xlabel="Lateral position Y [km]",
+            ylabel="Depth [km]",
+            dpi=600)
+        Plots.savefig(plt, pltfile * "_yz.png")
+    end
 
     fid = h5open(h5file, h5openflag)
     (haskey(fid, h5varname)) && (delete_object(fid, h5varname))
@@ -545,4 +551,62 @@ function klauder(;fmin,fmax,dt,slength,wlength,taper=nothing, tshift=nothing, mi
   w = itp(tw)
   w = w/maximum(w) # normalize
   return w,tw
+end
+
+
+
+function SeisFKFilter3D(d::Array{Tv,3};dt::Tv=0.004,dx::Tv=10.0,dy::Tv=10.0,va::Tv=-2000.,vb::Tv=-3000.,vc::Tv=3000.,vd::Tv=2000.) where { Tv <:AbstractFloat}
+
+    #MDS: This one does not work, revamp asap and add working example.
+    #Fan function needs to be clearly explain and output
+    
+    nt = size(d,1)
+    nx = size(d,2)
+    ny = size(d,3)
+    
+    pa = 1. /va
+    pb = 1. /vb
+    pc = 1. /vc
+    pd = 1. /vd
+    m = fft(d)
+
+    nf = size(m,1)
+    dw = 1. /nf/dt
+    nw = isodd(nf) ? round(Int,floor(nf/2)) + 1 : round(Int,floor(nf/2))
+    nk = size(m,2)
+    dk = 1. /nk/dx
+    nj = size(m,3)
+    dj = 1. /nj/dy
+
+    for iw=1:nw
+    w = dw*(iw-1)
+        for ik=1:nk
+            k = ik < round(Int,floor(nk/2)) + 1 ? dk*(ik-1) : -(dk*nk - dk*(ik-1))
+            for ij=1:nj
+                j = ij < round(Int,floor(nj/2)) + 1 ? dj*(ij-1) : -(dj*nj - dj*(ij-1))
+                p = sqrt(k^2+j^2) / w;
+                if p < pa
+                    m[iw,ik,ij] *= 0.
+                elseif p >= pa && p < pb
+                    m[iw,ik,ij] *= (p-pa)/(pb-pa)
+                elseif p >= pb && p <= pc
+                    m[iw,ik,ij] *= 1.
+                elseif p > pc && p <= pd
+                    m[iw,ik,ij] *= 1. - (p-pc)/(pd-pc)
+                elseif p > pd
+                    m[iw,ik,ij] *= 0.
+                end
+            end
+        end
+    end
+    # symmetries
+    m = ifft(m,(2,3))
+    for iw=nw+1:nf
+        for ik=1:nk
+            m[iw,ik,:] = conj(m[nf-iw+2,ik,:])
+        end
+    end
+    d = real(ifft(m,1))
+
+    return d[1:nt,1:nx,1:ny];
 end
